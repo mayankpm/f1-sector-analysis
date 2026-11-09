@@ -98,8 +98,8 @@ def test_reloading_a_session_replaces_it(dataset, warehouse):
     raw, classification = dataset
     ingest(warehouse, raw, classification)
     build(warehouse)
-    assert warehouse.sql("SELECT count(*) FROM raw.laps").fetchone()[0] == len(raw)
-    assert warehouse.sql("SELECT count(*) FROM raw.ingest_log").fetchone()[0] == 4  # 2 sessions x 2 loads
+    assert warehouse.execute("SELECT count(*) FROM raw.laps").fetchone()[0] == len(raw)
+    assert warehouse.execute("SELECT count(*) FROM raw.ingest_log").fetchone()[0] == 4  # 2 sessions x 2 loads
 
 
 # SQL data tests pass on good data and catch a duplicated lap.

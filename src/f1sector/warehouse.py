@@ -125,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"loaded {len(loaded)} sessions into {args.db}")
     for name in ("raw.laps", "staging.laps", "clean.laps", "marts.sector_summary",
                  "marts.driver_summary", "marts.cleaning_log"):
-        print(f"  {name:22} {con.sql(f'SELECT count(*) FROM {name}').fetchone()[0]:>8,} rows")
+        print(f"  {name:22} {con.execute(f'SELECT count(*) FROM {name}').fetchone()[0]:>8,} rows")
     failures = {k: v for k, v in run_tests(con).items() if v}
     print("data tests:", "all passed" if not failures else f"FAILED {failures}")
     return 1 if failures else 0
