@@ -8,7 +8,7 @@ pytest.importorskip("dagster_dbt")
 
 import bronze_fixture  # noqa: E402
 from dagster import (  # noqa: E402
-    DagsterInstance, Failure, build_asset_context, build_schedule_context, instance_for_test, materialize,
+    Failure, build_asset_context, build_schedule_context, instance_for_test, materialize,
 )
 from test_ingest import FakeSession, no_limit, openf1_handler, openf1_world  # noqa: E402
 
@@ -20,6 +20,14 @@ MONDAY_AFTER_ROUND_2 = datetime(2024, 3, 11, 6, 0, tzinfo=timezone.utc)
 
 
 # Fixture: the fixture bronze store, written once for this module.
+# Each test gets its own temporary instance; a shared ephemeral one breaks on newer Dagster
+# once an earlier instance_for_test() has cleaned up.
+@pytest.fixture
+def instance():
+    with instance_for_test() as inst:
+        yield inst
+
+
 @pytest.fixture(scope="module")
 def bronze(tmp_path_factory):
     root = tmp_path_factory.mktemp("orchestration") / "bronze"
@@ -56,12 +64,11 @@ def test_monday_schedule(bronze, monkeypatch):
 
 
 # One session partition of the OpenF1 asset lands that session (against a fake OpenF1).
-def test_openf1_partition_lands_one_session(tmp_path, monkeypatch):
+def test_openf1_partition_lands_one_session(instance, tmp_path, monkeypatch):
     fake = lambda on_attempt=None, **kw: Client("openf1", openf1.BASE_URL, no_limit(),  # noqa: E731
                                                 session=FakeSession(openf1_handler(openf1_world())),
                                                 empty_statuses=frozenset({404}), on_attempt=on_attempt)
     monkeypatch.setattr(openf1, "make_client", fake)
-    instance = DagsterInstance.ephemeral()
     instance.add_dynamic_partitions("session", ["2024_01_R"])
     result = materialize([d.openf1_session], partition_key="2024_01_R", instance=instance,
                          resources={"paths": d.Paths(bronze=str(tmp_path / "bronze"))})
@@ -73,12 +80,11 @@ def test_openf1_partition_lands_one_session(tmp_path, monkeypatch):
 
 # A source that keeps failing raises Failure, which is what hands the run to its retry policy.
 # (Called directly, so the test does not sit through the policy's real delays.)
-def test_failing_source_raises_failure(tmp_path, monkeypatch):
+def test_failing_source_raises_failure(instance, tmp_path, monkeypatch):
     broken = lambda on_attempt=None, **kw: Client("openf1", openf1.BASE_URL, no_limit(),  # noqa: E731
                                                   session=FakeSession(openf1_handler(openf1_world(), lambda u: "/car_data?" in u)),
                                                   empty_statuses=frozenset({404}), max_attempts=1, on_attempt=on_attempt)
     monkeypatch.setattr(openf1, "make_client", broken)
-    instance = DagsterInstance.ephemeral()
     instance.add_dynamic_partitions("session", ["2024_01_R"])
     context = build_asset_context(partition_key="2024_01_R", instance=instance)
     with pytest.raises(Failure, match="2 unit"):
@@ -86,10 +92,10 @@ def test_failing_source_raises_failure(tmp_path, monkeypatch):
 
 
 # The warehouse assets build dbt on the fixture and the data-quality asset records its checks.
-def test_warehouse_and_quality_assets(bronze, tmp_path):
+def test_warehouse_and_quality_assets(instance, bronze, tmp_path):
     db = tmp_path / "f1.duckdb"
     paths = d.Paths(bronze=str(bronze), warehouse=str(db))
-    result = materialize([d.warehouse_models, d.data_quality], resources={"paths": paths, "dbt": d.defs.resources["dbt"]})
+    result = materialize([d.warehouse_models, d.data_quality], instance=instance, resources={"paths": paths, "dbt": d.defs.resources["dbt"]})
     assert result.success
     checks = {c.check_name: c.passed for c in result.get_asset_check_evaluations()}
     assert checks["reconciliation"] and checks["contract"] and checks["dbt_test"]
