@@ -1,0 +1,25 @@
+version: 2
+
+models:
+  - name: recon_laps_three_way
+    description: >
+      Each lap as FastF1, OpenF1 and Jolpica (races only) have it, matched on session, resolved
+      driver and lap number, with the largest disagreement and a result: match (to the
+      millisecond), explained (a known difference in definition, described in note), MISMATCH,
+      or single_source when only one source has a time.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [session_id, driver_id, lap_number]
+    columns:
+      - name: result
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [match, explained, MISMATCH, single_source]
+
+  - name: recon_sessions
+    description: Per session, lap counts per source and the share of laps compared that match.
+    columns:
+      - name: session_id
+        data_tests: [unique, not_null]

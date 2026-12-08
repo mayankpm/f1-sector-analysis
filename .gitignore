@@ -5,3 +5,7 @@ __pycache__/
 cache/
 output/
 warehouse/
+bronze/
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/

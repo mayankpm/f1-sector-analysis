@@ -1,0 +1,49 @@
+version: 2
+
+models:
+  - name: stg_fastf1__schedule
+    description: One row per event and session of the FastF1 schedule.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [year, round, session_name]
+    columns:
+      - name: session_code
+        description: FP1, FP2, FP3, SQ, S, Q or R.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [FP1, FP2, FP3, SQ, S, Q, R]
+
+  - name: stg_fastf1__laps
+    description: One row per lap, shaped like load.laps_to_frame.
+    columns:
+      - name: lap_key
+        description: Surrogate key of (year, session, driver, lap number).
+        data_tests: [unique, not_null]
+      - name: session_id
+        description: Year, round and session code, such as 2024_01_R.
+        data_tests: [not_null]
+      - name: Session
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [FP1, FP2, FP3, SQ, S, Q, R]
+      - name: Event
+        description: Event name without " Grand Prix", from the schedule.
+        data_tests: [not_null]
+
+  - name: stg_fastf1__results
+    description: One row per driver and session, shaped like load.results_to_frame, plus Jolpica ids.
+    columns:
+      - name: session_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('int_session_versions')
+                field: session_id
+      - name: driver_id
+        description: Jolpica driverId, the stable driver key across sources.
+        data_tests: [not_null]

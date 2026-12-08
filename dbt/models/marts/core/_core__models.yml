@@ -1,0 +1,55 @@
+version: 2
+
+models:
+  - name: sector_summary
+    description: One row per driver, session and sector. Port of marts.sector_summary.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [session_id, Driver, Sector]
+    columns:
+      - name: Sector
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [S1, S2, S3]
+      - name: RankBest
+        data_tests: [not_null]
+
+  - name: driver_summary
+    description: One row per driver and session. Port of marts.driver_summary.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [session_id, Driver]
+    columns:
+      - name: WeakestSector
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [S1, S2, S3]
+
+  - name: fct_cleaning_reasons
+    description: Laps per session and exclusion reason. Summing Laps gives the session's lap count.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [session_id, Reason]
+
+  - name: fct_imputations
+    description: Per session and rebuilt column, laps rebuilt and how many of those reached a metric.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [session_id, ImputedColumn]
+    columns:
+      - name: ImputedColumn
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [S1, S2, S3, LapTime]
+
+  - name: cleaning_log
+    description: >
+      The old mixed-grain cleaning log rebuilt from fct_cleaning_reasons and fct_imputations, for
+      Tableau and the parity check. Do not sum Laps across reasons.

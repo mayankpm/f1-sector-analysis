@@ -1,0 +1,142 @@
+version: 2
+
+models:
+  - name: dim_event
+    description: One row per Grand Prix, keyed by (year, round).
+    columns:
+      - name: event_key
+        data_tests: [unique, not_null]
+      - name: event_format
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [conventional, sprint, sprint_qualifying, sprint_shootout]
+
+  - name: dim_session
+    description: One row per session of every weekend, with each source's id for it.
+    columns:
+      - name: session_key
+        data_tests: [unique, not_null]
+      - name: session_id
+        data_tests: [unique, not_null]
+      - name: event_key
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_event')
+                field: event_key
+      - name: session_type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [practice, qualifying, race]
+
+  - name: dim_driver
+    description: One row per driver, keyed by Jolpica's driverId.
+    columns:
+      - name: driver_key
+        data_tests: [unique, not_null]
+      - name: driver_id
+        data_tests: [unique, not_null]
+
+  - name: dim_team
+    description: One row per team, keyed by Jolpica's constructorId, with the names each source uses.
+    columns:
+      - name: team_key
+        data_tests: [unique, not_null]
+
+  - name: dim_driver_team
+    description: Type 2 history of each driver's seat (team, car number, racing or not entered), from snap_driver_team.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [driver_id, valid_from]
+    columns:
+      - name: driver_team_key
+        data_tests: [unique, not_null]
+      - name: driver_key
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_driver')
+                field: driver_key
+      - name: team_key
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_team')
+                field: team_key
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [racing, not_entered]
+
+  - name: fact_lap
+    description: One row per lap, with keys to every dimension and the cleaning outcome.
+    columns:
+      - name: lap_key
+        data_tests: [unique, not_null]
+      - name: session_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_session')
+                field: session_key
+      - name: driver_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_driver')
+                field: driver_key
+      - name: driver_team_key
+        description: The driver's seat when the session started; null only if the snapshot has not been replayed to this round.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_driver_team')
+                field: driver_team_key
+
+  - name: fact_lap_sector
+    description: One row per lap and sector.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [lap_key, sector]
+    columns:
+      - name: lap_key
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('fact_lap')
+                field: lap_key
+
+  - name: fact_result
+    description: One row per driver and classified session, from Jolpica.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [session_key, driver_key]
+    columns:
+      - name: session_key
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_session')
+                field: session_key
+      - name: driver_key
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_driver')
+                field: driver_key
+      - name: driver_team_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_driver_team')
+                field: driver_team_key

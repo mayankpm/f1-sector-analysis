@@ -1,0 +1,70 @@
+version: 2
+
+models:
+  - name: int_session_versions
+    description: Input version of each session, the latest fetch time of its laps or classification.
+    columns:
+      - name: session_id
+        data_tests: [unique, not_null]
+
+  - name: int_laps_imputed
+    description: Laps with one missing timing value rebuilt. Port of sql/01_staging.sql.
+
+  - name: int_laps_cleaned
+    description: >
+      Every lap tagged with the first exclusion rule it breaks. Port of sql/02_clean.sql.
+      Incremental: only sessions whose input version moved are rebuilt.
+    columns:
+      - name: lap_key
+        data_tests: [unique, not_null]
+      - name: session_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('int_session_versions')
+                field: session_id
+      - name: ExcludeReason
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['', deleted, not_counted, pit_in_out, track_status, standing_start,
+                         missing_timing, timing_mismatch, slow_lap, sector_outlier]
+      - name: Imputed
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['', S1, S2, S3, LapTime]
+      - name: Included
+        data_tests: [not_null]
+
+  - name: int_driver_xref
+    description: >
+      Entity resolution: each source's driver identifier per session (Jolpica driverId, FastF1
+      abbreviation, OpenF1 car number) mapped to the stable driver_id, with how it was matched.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [session_id, source, source_key]
+    columns:
+      - name: driver_id
+        description: Null only if a car could not be resolved.
+        data_tests: [not_null]
+      - name: match_method
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [identity, fastf1_driver_id, car_number_at_weekend, acronym_in_season]
+
+  - name: int_driver_team_rounds
+    description: One row per driver and round they took part in, with their team and car number that weekend.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [driver_id, round_seq]
+
+  - name: int_result_versions
+    description: Input version of each classified session in Jolpica.
+    columns:
+      - name: session_id
+        data_tests: [unique, not_null]

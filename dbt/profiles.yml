@@ -1,0 +1,9 @@
+# Paths are relative to this folder, where dbt runs (dagster-dbt and f1sector-dbt both run it
+# from here); F1_WAREHOUSE and F1_BRONZE override them.
+f1sector:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('F1_WAREHOUSE', '../warehouse/f1_dbt.duckdb') }}"
+      threads: 4

@@ -1,0 +1,66 @@
+version: 2
+
+# Bronze Parquet written by f1sector-ingest (see INGESTION.md). Each table is one endpoint,
+# read across all its partitions; staging joins every file to the manifest.
+sources:
+  - name: bronze_meta
+    description: Metadata published by f1sector-ingest after every run.
+    meta:
+      external_location: "read_parquet('{{ env_var('F1_BRONZE', '../bronze') }}/_meta/{name}.parquet')"
+    tables:
+      - name: files
+        description: One row per landed file, with its partition, fetch time, row count, sizes and SHA-256.
+
+  - name: fastf1
+    description: The local FastF1 cache, landed by f1sector-ingest fastf1. Timedeltas in seconds.
+    meta:
+      external_location: "read_parquet('{{ env_var('F1_BRONZE', '../bronze') }}/fastf1/{name}/**/*.parquet', union_by_name = true, filename = true, hive_partitioning = false)"
+    tables:
+      - name: schedule
+        description: The season's events, with session names and UTC start times.
+      - name: laps
+        description: FastF1 Laps, one partition per session and driver.
+      - name: results
+        description: FastF1 session classification, with Jolpica driver and team ids.
+      - name: race_control
+        description: Race control messages per session.
+
+  - name: openf1
+    description: OpenF1 API, landed by f1sector-ingest openf1.
+    meta:
+      external_location: "read_parquet('{{ env_var('F1_BRONZE', '../bronze') }}/openf1/{name}/**/*.parquet', union_by_name = true, filename = true, hive_partitioning = false)"
+    tables:
+      - name: meetings
+      - name: sessions
+      - name: drivers
+        description: Driver list per session, with car number, acronym and team.
+      - name: laps
+      - name: stints
+      - name: pit
+      - name: intervals
+      - name: weather
+      - name: race_control
+
+  - name: openf1_telemetry
+    description: >
+      OpenF1 telemetry, read with Hive partitioning: year, session and driver come from the
+      folder names, so a filter on them skips whole files instead of opening every one. These
+      are append endpoints, so every file counts and the manifest join is not needed.
+    meta:
+      external_location: "read_parquet('{{ env_var('F1_BRONZE', '../bronze') }}/openf1/{name}/**/*.parquet', union_by_name = true, hive_partitioning = true)"
+    tables:
+      - name: car_data
+        description: Car telemetry, about 3.7 samples a second per car.
+      - name: location
+        description: Car position on track (x, y, z), about 3.7 samples a second per car.
+
+  - name: jolpica
+    description: Jolpica (Ergast) API, landed by f1sector-ingest jolpica. All values are text, as served.
+    meta:
+      external_location: "read_parquet('{{ env_var('F1_BRONZE', '../bronze') }}/jolpica/{name}/**/*.parquet', union_by_name = true, filename = true, hive_partitioning = false)"
+    tables:
+      - name: races
+      - name: results
+      - name: sprint
+      - name: qualifying
+      - name: laps

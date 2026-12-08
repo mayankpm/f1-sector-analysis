@@ -15,7 +15,34 @@ A Python pipeline built on [FastF1](https://github.com/theOehrly/Fast-F1) that p
 3. **Aggregate** per driver, session and sector: best, median, spread, gap to the fastest driver, gap to the field median, gap to the teammate, and the theoretical best lap built from each driver's best sectors.
 4. **Trend** race pace over each tyre stint: a least squares slope of every sector against tyre age.
 5. **Export** CSVs for Tableau and render PNG charts.
-6. **Warehouse** (optional): the same cleaning and summaries as layered SQL in DuckDB, with idempotent loads and SQL data tests. It matches the pandas output exactly on the full 2024 season. See [WAREHOUSE.md](WAREHOUSE.md), and [DATA_MODEL.md](DATA_MODEL.md) for the entity-relationship diagrams and the star schema it should grow into.
+
+## Data platform
+
+Around that analysis sits a data platform that ingests three sources, models them in dbt, and runs on a schedule with data-quality checks. Each part has its own page:
+
+```mermaid
+flowchart LR
+    O[OpenF1 API] --> B
+    J[Jolpica API] --> B
+    F[FastF1 cache] --> B
+    B[(bronze<br/>partitioned Parquet<br/>+ contracts)] --> D[dbt on DuckDB<br/>staging, cleaning,<br/>star schema, telemetry]
+    D --> Q[data quality<br/>checks over time]
+    D --> T[Tableau, analysis]
+    DG{{Dagster: per-session partitions,<br/>retries, Monday schedule}} -.-> B
+    DG -.-> D
+    DG -.-> Q
+```
+
+| Layer | What it does | Page |
+|---|---|---|
+| Ingestion | OpenF1 telemetry and timing, Jolpica results and lap times, and the FastF1 cache, landed as immutable Parquet partitioned by source, year, session and driver. Resumable incremental loads with a watermark per endpoint and session, rate limiting, retries, and data contracts with a quarantine. | [INGESTION.md](INGESTION.md) |
+| Transformation | A dbt project: the cleaning and summaries ported from SQL, incremental by session, rebuilding only sessions with new or corrected data; dbt tests; lineage. Matches the pandas pipeline exactly. | [DBT.md](DBT.md) |
+| Data model | A star schema with a Type 2 history of driver seats (dbt snapshot) and entity resolution of drivers and teams across the three sources. | [DATA_MODEL.md](DATA_MODEL.md) |
+| Telemetry | Samples aligned to laps with as-of joins; per-lap speed, throttle, braking and DRS features; mini-sectors by distance; partition pruning benchmarks. | [TELEMETRY.md](TELEMETRY.md) |
+| Orchestration and quality | Dagster assets partitioned by session, retries, backfills, a Monday schedule; freshness, row-count anomaly, contract and three-way reconciliation checks recorded over time. | [ORCHESTRATION.md](ORCHESTRATION.md) |
+| Sources | Where each field comes from, how the sources are checked against each other, and their limits. | [DATA_SOURCES.md](DATA_SOURCES.md) |
+
+The first version of the warehouse, the same cleaning as plain SQL files in DuckDB, is still in the repo and described in [WAREHOUSE.md](WAREHOUSE.md).
 
 ## Handling missing and outlier laps
 
@@ -128,6 +155,18 @@ f1sector --year 2023 --event Japan --session FP2 --session Q --out output/suzuka
 f1sector-warehouse --year 2024 --event Bahrain --event Monaco --session Q --session R   # DuckDB version
 ```
 
+The data platform (each command resumes or rebuilds only what changed):
+
+```bash
+pip install -e ".[orchestration]"           # dbt-duckdb and Dagster; ".[dbt]" for dbt alone
+f1sector-ingest fastf1  --year 2024         # land the three sources in bronze/
+f1sector-ingest jolpica --year 2024
+f1sector-ingest openf1  --year 2024
+f1sector-dbt build                          # dbt models and tests into warehouse/f1_dbt.duckdb
+f1sector-dq                                 # data-quality checks, appended to quality.dq_results
+dagster dev -m f1sector.orchestration.definitions   # or run it all from Dagster
+```
+
 `--event` takes a name or a round number (round numbers are passed to FastF1 as integers; as strings it would fuzzy match them to an event name). Asking for the same session twice, for example `--event Bahrain --event 1`, loads it once. `--session` defaults to Q and R. `--slow-factor` and `--outlier-z` tune the cleaning thresholds. The first run of a session downloads it (about 10 s each); later runs read the FastF1 cache in `cache/`.
 
 `f1sector-warehouse` takes the same `--event`, `--session`, `--slow-factor` and `--outlier-z` options and writes a DuckDB file (default `warehouse/f1.duckdb`) instead of CSVs. Each session is loaded into `raw` in one transaction, replacing any earlier copy, then the `staging`, `clean` and `marts` layers are rebuilt and the 6 SQL data tests run. It prints row counts per layer and exits non-zero if any data test fails. Query the result with `duckdb warehouse/f1.duckdb` or `duckdb.connect()` in Python; [WAREHOUSE.md](WAREHOUSE.md) has the layers, the data tests and example queries.
@@ -138,7 +177,13 @@ f1sector-warehouse --year 2024 --event Bahrain --event Monaco --session Q --sess
 pytest
 ```
 
-47 tests: 17 on the cleaning rules, 10 on the summaries, 6 on the source checks, 5 on the warehouse and 3 on loading. They use synthetic laps with known answers (a known degradation slope, a known theoretical best, one lap broken per rule) and never touch the network. The warehouse tests run the same synthetic data through pandas and SQL and require identical results. CI runs them on Python 3.10 and 3.12.
+78 tests: 21 on the cleaning rules, 20 on ingestion, 10 on the summaries, 7 on the SQL warehouse, 6 on the dbt project, 6 on the source checks, 5 on orchestration and 3 on loading. They use synthetic data with known answers (a known degradation slope, a known theoretical best, one lap broken per rule) and never touch the network:
+
+* the warehouse and dbt tests run the same synthetic laps through pandas and SQL and require identical results; the dbt tests also check the Type 2 history, entity resolution, telemetry features, and that a late correction rebuilds only its session;
+* the ingestion tests run the extractors against fake HTTP servers and a fake clock;
+* the orchestration tests load the Dagster definitions, evaluate the Monday schedule, run a partition against a fake OpenF1, and materialize the dbt and data-quality assets.
+
+CI runs them on Python 3.10 and 3.12, then runs `f1sector-dbt build`, with every dbt test, on a small fixture bronze store. The dbt and Dagster tests need the `orchestration` extra and are skipped without it.
 
 ## Layout
 
@@ -151,12 +196,20 @@ src/f1sector/
   export.py     pipeline wiring and CSV output
   warehouse.py  DuckDB loading, SQL layers and data tests
   sql/          staging, clean and marts SQL, plus SQL data tests
+  ingest/       OpenF1, Jolpica and FastF1 extractors into bronze Parquet: HTTP client with
+                rate limits and retries, data contracts, bronze store and metadata, resumable runner
+  dbt_build.py  f1sector-dbt: dbt with absolute paths and the snapshot replay
+  parity.py     dbt and SQL warehouse against pandas
+  dq.py         data-quality checks and their history table
+  orchestration/  Dagster assets, partitions, schedule and sensor
   plots.py      README charts (matplotlib)
   cli.py        command line entry point
-tests/          pytest suite on synthetic data
+dbt/            dbt project: staging, intermediate, marts, quality, snapshot, tests, macros
+benchmarks/     telemetry benchmark and its results
+tests/          pytest suite on synthetic data, and the fixture bronze store for dbt
 data/2024/      sample output: CSVs and charts
 ```
 
 ## Data
 
-Lap timing comes from the F1 live timing service and the official classification from the Jolpica results database, both through FastF1. [DATA_SOURCES.md](DATA_SOURCES.md) has the lineage, the checks between the two, the known limits of the feed, and the current access status: since October 2026 the live timing archive refuses downloads, so new sessions cannot be fetched and the local cache, backed up off-machine, is the only copy of the 2024 data. This project is unofficial and is not associated with Formula 1 or the FIA.
+Lap timing comes from the F1 live timing service and the official classification from the Jolpica results database, both through FastF1. [DATA_SOURCES.md](DATA_SOURCES.md) has the lineage, the checks between the two, the known limits of the feed, and the current access status: since October 2026 the live timing archive refuses downloads through FastF1, so the local cache, backed up off-machine, is the only copy of FastF1's 2024 data. OpenF1, which records the same feed independently, still serves it, and the data platform ingests it as a second copy. This project is unofficial and is not associated with Formula 1 or the FIA.

@@ -16,5 +16,14 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,orchestration]"
+      # Unit tests, plus dbt parity with pandas and the Dagster assets, on synthetic data.
       - run: pytest -q
+      # dbt build (every model, snapshot replay and data test) on a small fixture bronze store.
+      # The data-quality run only reports: the fixture's round 2 has no laps by design, so its
+      # freshness check fails.
+      - name: dbt build on fixture data
+        run: |
+          python tests/bronze_fixture.py "$RUNNER_TEMP/bronze"
+          f1sector-dbt --bronze "$RUNNER_TEMP/bronze" --warehouse "$RUNNER_TEMP/f1.duckdb" build
+          f1sector-dq --bronze "$RUNNER_TEMP/bronze" --warehouse "$RUNNER_TEMP/f1.duckdb" || true
